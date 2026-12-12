@@ -27,6 +27,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -166,11 +168,11 @@ fun AppNav(services: AppServices, onExit: () -> Unit) {
                 levelCount = entries.size,
             )
         }
-        composable<ServersRoute> {
+        composable<ServersRoute> { entry ->
             val vm: ServersViewModel = viewModel(
                 factory = viewModelFactory { initializer { ServersViewModel(services.servers, services::levelSource, services.catalog, services.serverConfigs) } },
             )
-            ServersScreen(vm, onOpen = { nav.navigate(ServerHubRoute(it.url)) }, onBack = { nav.popBackStack() })
+            ServersScreen(vm, onOpen = { nav.navigate(ServerHubRoute(it.url)) }, onBack = { nav.popFrom(entry) })
         }
         composable<ServerHubRoute> { entry ->
             val address = entry.toRoute<ServerHubRoute>().address
@@ -210,7 +212,7 @@ fun AppNav(services: AppServices, onExit: () -> Unit) {
                     )
                 },
                 onRetry = vm::retry,
-                onBack = { nav.popBackStack() },
+                onBack = { nav.popFrom(entry) },
             )
         }
         composable<ServerPostsRoute> { entry ->
@@ -223,7 +225,7 @@ fun AppNav(services: AppServices, onExit: () -> Unit) {
             val vm: PostsViewModel = viewModel(
                 factory = viewModelFactory { initializer { PostsViewModel(ItemApi(server, services.client)) } },
             )
-            PostsScreen(vm, server, localizer, onBack = { nav.popBackStack() })
+            PostsScreen(vm, server, localizer, onBack = { nav.popFrom(entry) })
         }
         composable<ServerPlaylistsRoute> { entry ->
             val address = entry.toRoute<ServerPlaylistsRoute>().address
@@ -238,7 +240,7 @@ fun AppNav(services: AppServices, onExit: () -> Unit) {
             PlaylistsScreen(
                 vm, server, localizer, playlistDownloads(services, server),
                 onOpen = { name -> nav.navigate(ServerPlaylistRoute(address, name)) },
-                onBack = { nav.popBackStack() },
+                onBack = { nav.popFrom(entry) },
             )
         }
         composable<ServerPlaylistRoute> { entry ->
@@ -251,7 +253,7 @@ fun AppNav(services: AppServices, onExit: () -> Unit) {
             val vm: PlaylistViewModel = viewModel(
                 factory = viewModelFactory { initializer { PlaylistViewModel(ItemApi(server, services.client), route.name) } },
             )
-            PlaylistScreen(vm, server, localizer, playlistDownloads(services, server), onBack = { nav.popBackStack() })
+            PlaylistScreen(vm, server, localizer, playlistDownloads(services, server), onBack = { nav.popFrom(entry) })
         }
         composable<ServerItemsRoute> { entry ->
             val route = entry.toRoute<ServerItemsRoute>()
@@ -283,7 +285,7 @@ fun AppNav(services: AppServices, onExit: () -> Unit) {
                     context.startActivity(intent)
                 },
                 onBrowse = { nav.navigate(BrowseRoute(server.baseUrl.toString())) },
-                onBack = { nav.popBackStack() },
+                onBack = { nav.popFrom(entry) },
             )
         }
         composable<ServerConfigRoute> { entry ->
@@ -339,7 +341,7 @@ fun AppNav(services: AppServices, onExit: () -> Unit) {
                     }
                 },
                 onRetry = vm::retry,
-                onBack = { nav.popBackStack() },
+                onBack = { nav.popFrom(entry) },
                 snackbar = snackbar,
             )
         }
@@ -381,7 +383,7 @@ fun AppNav(services: AppServices, onExit: () -> Unit) {
             fun keyOf(level: LevelItem) = LevelKey(server.linkAddress, level.name)
             PickerScreen(
                 vm, localizer, player, launchers,
-                onBack = { nav.popBackStack() },
+                onBack = { nav.popFrom(entry) },
                 downloads = BrowseDownloads(
                     downloaded = downloaded,
                     states = mine,
@@ -431,7 +433,7 @@ fun AppNav(services: AppServices, onExit: () -> Unit) {
                 ),
             )
         }
-        composable<LibraryRoute> {
+        composable<LibraryRoute> { entry ->
             val vm: LibraryViewModel = viewModel(
                 factory = viewModelFactory {
                     initializer {
@@ -447,10 +449,10 @@ fun AppNav(services: AppServices, onExit: () -> Unit) {
                 vm, localizer, player, launchers,
                 cacheFile = services.cache::pathOf,
                 onServers = { nav.navigate(ServersRoute) },
-                onBack = { nav.popBackStack() },
+                onBack = { nav.popFrom(entry) },
             )
         }
-        composable<CollectionsRoute> {
+        composable<CollectionsRoute> { entry ->
             val vm: CollectionsViewModel = viewModel(
                 factory = viewModelFactory {
                     initializer { CollectionsViewModel(services.collections, services.library.index.entries, services.libraryQuery) }
@@ -460,7 +462,7 @@ fun AppNav(services: AppServices, onExit: () -> Unit) {
                 vm,
                 cacheFile = services.cache::pathOf,
                 onOpen = { nav.navigate(CollectionRoute(it)) },
-                onBack = { nav.popBackStack() },
+                onBack = { nav.popFrom(entry) },
             )
         }
         composable<CollectionRoute> { entry ->
@@ -476,12 +478,21 @@ fun AppNav(services: AppServices, onExit: () -> Unit) {
                     }
                 },
             )
-            CollectionScreen(vm, localizer, player, launchers, cacheFile = services.cache::pathOf, onBack = { nav.popBackStack() })
+            CollectionScreen(vm, localizer, player, launchers, cacheFile = services.cache::pathOf, onBack = { nav.popFrom(entry) })
         }
-        composable<SettingsRoute> {
-            SettingsScreen(services.settings, services.library, services.items, services.itemPictures, onBack = { nav.popBackStack() })
+        composable<SettingsRoute> { entry ->
+            SettingsScreen(services.settings, services.library, services.items, services.itemPictures, onBack = { nav.popFrom(entry) })
         }
     }
+}
+
+/**
+ * Pops [entry] only while it is the top of the stack. A leaving screen stays tappable during its exit animation, so a
+ * quick second tap on its back arrow would otherwise pop the screen below too: from a first-level screen that pops the
+ * Main Menu and leaves the NavHost blank.
+ */
+private fun NavController.popFrom(entry: NavBackStackEntry) {
+    if (currentBackStackEntry?.id == entry.id) popBackStack()
 }
 
 /** [server]'s downloaded and downloading levels, its download failures, and the playlist save action. */
