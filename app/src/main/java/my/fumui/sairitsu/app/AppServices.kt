@@ -11,6 +11,7 @@ import my.fumui.sairitsu.data.ServerConfigInterceptor
 import my.fumui.sairitsu.data.ServerConfigStore
 import my.fumui.sairitsu.data.ServerListStore
 import my.fumui.sairitsu.data.ServerApi
+import my.fumui.sairitsu.data.httpClientBuilder
 import my.fumui.sairitsu.gameplay.DataStoreResultStore
 import my.fumui.sairitsu.gameplay.FileRunHistory
 import my.fumui.sairitsu.gameplay.ReplayStore
@@ -39,7 +40,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import okhttp3.OkHttpClient
 import java.io.File
 import java.io.IOException
 
@@ -60,7 +60,7 @@ suspend fun saveIfWanted(enabled: Boolean, inLibrary: Boolean, save: suspend () 
 class AppServices private constructor(context: Context) {
     val serverConfigs = ServerConfigStore(File(context.filesDir, "server-config.json"))
 
-    val client = OkHttpClient.Builder().addInterceptor(ServerConfigInterceptor { serverConfigs.values.value }).build()
+    val client = httpClientBuilder().addInterceptor(ServerConfigInterceptor { serverConfigs.values.value }).build()
 
     /** filesDir, not cacheDir: the OS may clear cacheDir, and a downloaded level must start offline. */
     val cache = ResourceCache(File(context.filesDir, "resources"))
