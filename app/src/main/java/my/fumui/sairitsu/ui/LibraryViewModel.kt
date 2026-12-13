@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import my.fumui.sairitsu.data.LevelKey
 import my.fumui.sairitsu.data.model.ItemDetails
+import my.fumui.sairitsu.data.model.LevelItem
 import my.fumui.sairitsu.gameplay.ResultStore
 import my.fumui.sairitsu.gameplay.RunHistory
 import my.fumui.sairitsu.gameplay.RunRecord
@@ -11,6 +12,7 @@ import my.fumui.sairitsu.gameplay.RunSort
 import my.fumui.sairitsu.gameplay.sortRuns
 import my.fumui.sairitsu.library.CollectionStore
 import my.fumui.sairitsu.library.LevelCollection
+import my.fumui.sairitsu.library.LevelItemCache
 import my.fumui.sairitsu.library.LevelStats
 import my.fumui.sairitsu.library.Library
 import my.fumui.sairitsu.library.sortedByName
@@ -37,7 +39,8 @@ import kotlinx.coroutines.withContext
 data class LibraryUiState(
     val query: LibraryQuery = LibraryQuery(),
     val facets: LibraryFacets = facets(emptyList()),
-    val visible: List<LibraryEntry> = emptyList(),
+    /** The levels matching [query], as the list shows them. */
+    val rows: LibraryRows = LibraryRows.Empty,
     val selected: LibraryEntry? = null,
     val details: Loadable<ItemDetails> = Loadable.Idle,
     val stats: Map<LevelKey, LevelStats> = emptyMap(),
@@ -48,6 +51,8 @@ data class LibraryUiState(
     val showRecoveredMessage: Boolean = false,
     /** False until the saved query is read (the list would otherwise flash unfiltered). */
     val ready: Boolean = false,
+    /** False until the first list lands in [rows]: an empty list before that means "not yet", not "no matches". */
+    val loaded: Boolean = false,
     /** A message for the snackbar; cleared by [LibraryViewModel.messageShown]. */
     val message: String? = null,
     /** Every collection, sorted by name. */
@@ -65,7 +70,9 @@ data class LibraryUiState(
      * collection the filter is set to. Null when neither applies.
      */
     val removeTarget: LevelCollection? = null,
-)
+) {
+    val visible: List<LibraryEntry> get() = rows.entries
+}
 
 /** Which levels a picker shows: the whole library (Play) or one collection's members. */
 sealed interface PickerScope {
@@ -82,13 +89,14 @@ class LibraryViewModel(
     private val library: Library,
     private val results: ResultStore,
     private val queryStore: LibraryQueryStore?,
+    private val items: LevelItemCache,
     /** Every Play run per level; null: no run list. */
     private val history: RunHistory? = null,
     private val collections: CollectionStore? = null,
     private val scope: PickerScope = PickerScope.All,
     /**
-     * Where the list is searched, filtered and sorted: one at a time, off the main thread, so typing in the search
-     * field never waits for a large library to be filtered.
+     * Where the list is searched, filtered, sorted and turned into rows: one at a time, off the main thread, so typing
+     * in the search field never waits for a large library to be filtered.
      */
     private val compute: CoroutineDispatcher = Dispatchers.Default.limitedParallelism(1),
     private val readDetails: suspend (LibraryEntry) -> ItemDetails?,
@@ -138,6 +146,9 @@ class LibraryViewModel(
         recompute()
         if (queryStore != null) viewModelScope.launch { queryStore.save(query) }
     }
+
+    /** [entry] as the details pane shows it. */
+    fun itemOf(entry: LibraryEntry): LevelItem = items.itemOf(entry)
 
     fun setRunSort(sort: RunSort) {
         _state.update { it.copy(runSort = sort, runs = sortRuns(it.runs, sort)) }
@@ -356,7 +367,7 @@ class LibraryViewModel(
     }
 
     private class Filtered(
-        val visible: List<LibraryEntry>,
+        val rows: LibraryRows,
         val facets: LibraryFacets,
         val scopeEmpty: Boolean,
         val scopedKeys: Set<LevelKey>,
@@ -372,10 +383,12 @@ class LibraryViewModel(
             haystackEntries = all
             val keys = all.mapTo(HashSet()) { it.key }
             haystacks.keys.retainAll(keys)
+            items.retain(keys)
         }
         val members = s.collections.associate { it.id to it.levels.toHashSet() as Set<LevelKey> }
         val visible = applyQuery(scoped, s.stats, s.query, descriptions, members) { haystackOf(it, descriptions[it.key]) }
-        return Filtered(visible, facets(scoped), scoped.isEmpty(), scoped.mapTo(HashSet()) { it.key })
+        val rows = if (visible == s.visible) s.rows else LibraryRows(visible, visible.map(items::itemOf))
+        return Filtered(rows, facets(scoped), scoped.isEmpty(), scoped.mapTo(HashSet()) { it.key })
     }
 
     /** [e]'s search text, built once per version of the entry and its description rather than per keystroke. */
@@ -389,14 +402,15 @@ class LibraryViewModel(
 
     private fun show(f: Filtered) {
         val s = _state.value
-        val visible = f.visible
+        val visible = f.rows.entries
         val removeTarget = when (scope) {
             is PickerScope.InCollection -> s.collection
             PickerScope.All -> s.query.collections.singleOrNull()?.let { id -> s.collections.firstOrNull { it.id == id } }
         }
         _state.update {
             it.copy(
-                visible = visible,
+                rows = f.rows,
+                loaded = true,
                 facets = f.facets,
                 scopeEmpty = f.scopeEmpty,
                 // Selection follows the scope, not the filters (they're hidden while selecting).

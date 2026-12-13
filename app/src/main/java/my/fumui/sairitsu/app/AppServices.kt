@@ -25,6 +25,7 @@ import my.fumui.sairitsu.gameplay.ItemLibrary
 import my.fumui.sairitsu.gameplay.ItemPictures
 import my.fumui.sairitsu.gameplay.ItemMigration
 import my.fumui.sairitsu.library.CollectionStore
+import my.fumui.sairitsu.library.LevelItemCache
 import my.fumui.sairitsu.library.Library
 import my.fumui.sairitsu.library.DownloadService
 import my.fumui.sairitsu.library.DownloadState
@@ -65,6 +66,9 @@ class AppServices private constructor(context: Context) {
     /** filesDir, not cacheDir: the OS may clear cacheDir, and a downloaded level must start offline. */
     val cache = ResourceCache(File(context.filesDir, "resources"))
     val library = Library(LibraryIndex(File(context.filesDir, "library.json")), cache)
+
+    /** The downloaded levels as list rows, shared by Play and the collection screens. */
+    val levelItems = LevelItemCache(cache::uriOf)
 
     /** After [library]: loading prunes members the (already loaded) library index doesn't have. */
     val collections = CollectionStore(File(context.filesDir, "collections.json")) {

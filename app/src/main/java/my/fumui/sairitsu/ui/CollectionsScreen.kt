@@ -58,13 +58,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import my.fumui.sairitsu.library.CollectionCard
 import my.fumui.sairitsu.library.collectionNameError
-import my.fumui.sairitsu.library.fileUri
 import kotlinx.coroutines.launch
-import java.io.File
 
 /** Main Menu → Collections: a card per collection; tapping one opens it ([onOpen] with its id). */
 @Composable
-fun CollectionsScreen(vm: CollectionsViewModel, cacheFile: (String) -> File?, onOpen: (String) -> Unit, onBack: () -> Unit) {
+fun CollectionsScreen(vm: CollectionsViewModel, coverUri: (String) -> String, onOpen: (String) -> Unit, onBack: () -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -104,7 +102,7 @@ fun CollectionsScreen(vm: CollectionsViewModel, cacheFile: (String) -> File?, on
                     items(state.cards, key = { it.id }) { card ->
                         CollectionCardView(
                             card,
-                            cacheFile,
+                            coverUri,
                             onOpen = { onOpen(card.id) },
                             onRename = { renaming = card },
                             onDelete = { deleting = card },
@@ -160,13 +158,13 @@ fun CollectionsScreen(vm: CollectionsViewModel, cacheFile: (String) -> File?, on
 @Composable
 private fun CollectionCardView(
     card: CollectionCard,
-    cacheFile: (String) -> File?,
+    coverUri: (String) -> String,
     onOpen: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
 ) {
     Card(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onOpen)) {
-        Mosaic(card.coverKeys.mapNotNull { key -> cacheFile(key)?.fileUri() })
+        Mosaic(card.coverKeys.map(coverUri))
         Row(Modifier.fillMaxWidth().padding(start = 12.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(

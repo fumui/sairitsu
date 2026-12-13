@@ -41,3 +41,6 @@ data class LibraryEntry(
         previewKey?.let(::add)
     }
 }
+
+/** The cover key of a random one of [entries] that has a cover; null when none has. */
+fun randomCoverKey(entries: List<LibraryEntry>): String? = entries.mapNotNull { it.coverKey }.randomOrNull()

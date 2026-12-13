@@ -16,7 +16,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import my.fumui.sairitsu.audio.PreviewPlayer
 import my.fumui.sairitsu.play.Launchers
 import my.fumui.sairitsu.text.Localizer
-import java.io.File
 
 /** One collection's levels, in the same picker as Play; [vm] is scoped to the collection. */
 @Composable
@@ -25,11 +24,10 @@ fun CollectionScreen(
     localizer: Localizer,
     player: PreviewPlayer,
     launchers: Launchers,
-    cacheFile: (String) -> File?,
     onBack: () -> Unit,
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
-    LibraryPicker(vm, state.collection?.name.orEmpty(), localizer, player, launchers, cacheFile, onBack, empty = { EmptyCollection() })
+    LibraryPicker(vm, state.collection?.name.orEmpty(), localizer, player, launchers, onBack, empty = { EmptyCollection() })
 }
 
 @Composable

@@ -48,6 +48,9 @@ class ResourceCache(private val root: File, private val maxBytes: Long = 2L shl 
         root.listFiles { f -> f.name.endsWith(TMP) }?.forEach { it.delete() }
     }
 
+    /** [root]'s `file:` URI, ending in a slash. */
+    private val rootUri = root.toURI().toString().removeSuffix("/") + "/"
+
     /** The cached file for [key], marked as used just now, or null. */
     @Synchronized
     fun file(key: String): File? {
@@ -101,8 +104,14 @@ class ResourceCache(private val root: File, private val maxBytes: Long = 2L shl 
         }
     }
 
-    /** Where [key] is (or would be) stored; no I/O, so the UI may call it per row. */
-    fun pathOf(key: String): File = entry(key)
+    /**
+     * The `file:` URI of where [key] is (or would be) stored, as [File.toURI] gives it but with no I/O (toURI stats the
+     * path) and cheap enough to build for every level of a large library: keys never need escaping.
+     */
+    fun uriOf(key: String): String {
+        requireKey(key)
+        return rootUri + key
+    }
 
     /** Whether [key] is cached; unlike [file] it does not mark the entry as used. */
     @Synchronized
@@ -129,12 +138,16 @@ class ResourceCache(private val root: File, private val maxBytes: Long = 2L shl 
     private fun entries(): Array<File> = root.listFiles { f -> f.isFile && !f.name.endsWith(TMP) } ?: emptyArray()
 
     private fun entry(key: String): File {
-        require(KEY.matches(key)) { "Bad cache key: $key" }
+        requireKey(key)
         return File(root, key)
     }
 
+    /** Letters, digits, `_` and `-` only. Not a Regex: that is many times slower, and lists check thousands of keys. */
+    private fun requireKey(key: String) = require(
+        key.isNotEmpty() && key.all { it in 'a'..'z' || it in '0'..'9' || it in 'A'..'Z' || it == '_' || it == '-' },
+    ) { "Bad cache key: $key" }
+
     private companion object {
         const val TMP = ".tmp"
-        val KEY = Regex("[A-Za-z0-9_-]+")
     }
 }

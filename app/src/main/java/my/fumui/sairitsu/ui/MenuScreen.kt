@@ -57,7 +57,7 @@ import coil3.compose.AsyncImage
 
 /**
  * The first screen: the app title on the left, Play, Online Servers, Settings and Exit on the right,
- * over a slowly drifting, blurred cover picked from [covers] (the downloaded levels' cover files).
+ * over a slowly drifting, blurred [cover] (a downloaded level's cover file).
  */
 @Composable
 fun MenuScreen(
@@ -66,10 +66,9 @@ fun MenuScreen(
     onServers: () -> Unit,
     onSettings: () -> Unit,
     onExit: () -> Unit,
-    covers: List<String> = emptyList(),
+    cover: String? = null,
     levelCount: Int = 0,
 ) {
-    val cover = remember(covers.isEmpty()) { covers.randomOrNull() }
     val coverAccent = rememberCoverAccent(cover)
     val accent by animateColorAsState(coverAccent ?: MaterialTheme.colorScheme.primary, tween(600), label = "accent")
     val scheme = MaterialTheme.colorScheme.copy(primary = accent, onPrimary = OnBadge)

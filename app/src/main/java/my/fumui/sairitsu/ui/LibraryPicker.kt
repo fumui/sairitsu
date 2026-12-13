@@ -67,12 +67,9 @@ import my.fumui.sairitsu.gameplay.arcadeText
 import my.fumui.sairitsu.library.LibraryEntry
 import my.fumui.sairitsu.library.collectionNameError
 import my.fumui.sairitsu.library.membership
-import my.fumui.sairitsu.library.toLevelItem
 import my.fumui.sairitsu.play.Launchers
 import my.fumui.sairitsu.text.Localizer
 import kotlinx.coroutines.launch
-import java.io.File
-import java.util.IdentityHashMap
 
 /**
  * The downloaded-levels picker shared by Play and the collection screens: the top row ([title] and the filter bar, or
@@ -86,7 +83,6 @@ fun LibraryPicker(
     localizer: Localizer,
     player: PreviewPlayer,
     launchers: Launchers,
-    cacheFile: (String) -> File?,
     onBack: () -> Unit,
     empty: @Composable () -> Unit,
 ) {
@@ -121,11 +117,8 @@ fun LibraryPicker(
     }
     BackHandler(enabled = state.selection.isNotEmpty()) { vm.clearSelection() }
 
-    // Each search keystroke brings back mostly the same entries: build each one's row item once, not per keystroke.
-    val itemCache = remember(cacheFile) { IdentityHashMap<LibraryEntry, LevelItem>() }
-    val items = remember(state.visible) { state.visible.map { it to itemCache.getOrPut(it) { it.toLevelItem(cacheFile) } } }
-    fun keysOf(levels: List<LevelItem>): List<LevelKey> =
-        levels.mapNotNull { level -> items.firstOrNull { it.second === level }?.first?.key }
+    val rows = state.rows
+    fun keysOf(levels: List<LevelItem>): List<LevelKey> = levels.mapNotNull { rows.entryOf(it)?.key }
 
     Scaffold(snackbarHost = { SnackbarHost(snackbar) }, contentWindowInsets = WindowInsets(0)) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).windowInsetsPadding(WindowInsets.displayCutout)) {
@@ -167,27 +160,28 @@ fun LibraryPicker(
             }
             Row(Modifier.fillMaxSize()) {
                 LevelList(
-                    list = ListState(items = items.map { it.second }, endReached = true),
+                    list = ListState(items = rows.items, loading = !state.loaded, endReached = true),
                     selectedName = state.selected?.name,
                     localizer = localizer,
-                    onSelect = { level -> items.firstOrNull { it.second === level }?.first?.let(vm::select) },
+                    onSelect = { level -> rows.entryOf(level)?.let(vm::select) },
                     onLoadMore = {},
                     onRetry = {},
                     modifier = Modifier.weight(0.38f).fillMaxHeight(),
                     // Lazy keys must be Bundle types: a String, not LevelKey.
-                    itemKey = { index, _ -> items[index].first.let { "${it.server}/${it.name}" } },
+                    itemKey = { index, _ -> rows.entries[index].let { "${it.server}/${it.name}" } },
                     selection = LevelSelection(
                         active = state.selection.isNotEmpty(),
-                        isSelected = { level -> items.firstOrNull { it.second === level }?.first?.key in state.selection },
+                        isSelected = { level -> rows.entryOf(level)?.key in state.selection },
                         onStart = { vm.startSelection(keysOf(it)) },
                         onToggle = { vm.toggleSelection(keysOf(it)) },
                     ),
+                    groups = rows.groups,
                 )
                 VerticalDivider()
                 val entry = state.selected
                 Box(Modifier.weight(0.62f).fillMaxHeight()) {
                     if (entry != null) {
-                        val level = items.firstOrNull { it.first.key == entry.key }?.second ?: entry.toLevelItem(cacheFile)
+                        val level = vm.itemOf(entry)
                         // The past run whose result is open; a RunRecord isn't Bundle-saveable, and the app is
                         // landscape-only, so remember is enough. Another level closes it.
                         var reviewing by remember(entry.key) { mutableStateOf<RunRecord?>(null) }

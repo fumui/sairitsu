@@ -10,6 +10,7 @@ import my.fumui.sairitsu.gameplay.ResourceCache
 import my.fumui.sairitsu.gameplay.ResultStore
 import my.fumui.sairitsu.library.CollectionStore
 import my.fumui.sairitsu.library.LevelCollection
+import my.fumui.sairitsu.library.LevelItemCache
 import my.fumui.sairitsu.library.LevelStats
 import my.fumui.sairitsu.library.Library
 import my.fumui.sairitsu.library.LibraryIndex
@@ -77,7 +78,7 @@ class LibraryViewModelCollectionsTest {
     private fun key(name: String, server: String = "sonolus.sbuga.com") = LevelKey(server, name)
 
     private fun TestScope.vm(scope: PickerScope = PickerScope.All, store: LibraryQueryStore? = queryStore) =
-        LibraryViewModel(library, results, store, collections = collections, scope = scope, compute = dispatcher) { e ->
+        LibraryViewModel(library, results, store, LevelItemCache { it }, collections = collections, scope = scope, compute = dispatcher) { e ->
             ItemDetails(LevelItem(name = e.name, title = e.title))
         }.also { advanceUntilIdle() }
 
