@@ -39,6 +39,7 @@ class ServerItemsViewModelTest {
     val tmp = TemporaryFolder()
 
     private lateinit var web: MockWebServer
+    private val viewModels = TestViewModels()
     private lateinit var server: ServerAddress
     private val bodies = ConcurrentHashMap<String, String>()
     private val failing = ConcurrentHashMap.newKeySet<String>()
@@ -86,6 +87,7 @@ class ServerItemsViewModelTest {
 
     @After
     fun tearDown() {
+        viewModels.close()
         Dispatchers.resetMain()
         runCatching { web.shutdown() }
     }
@@ -93,7 +95,7 @@ class ServerItemsViewModelTest {
     private fun library() = ItemLibrary(tmp.root.resolve("items"), OkHttpClient())
 
     private fun vm(kind: ItemKind = ItemKind.Skin, library: ItemLibrary = library()) =
-        ServerItemsViewModel(server, kind, ItemApi(server, OkHttpClient()), library)
+        viewModels.add(ServerItemsViewModel(server, kind, ItemApi(server, OkHttpClient()), library))
 
     /** Waits (event-driven, on a real clock) for [rows] to satisfy [condition]. */
     private suspend fun ServerItemsViewModel.await(condition: (List<Pair<ItemSummary, ItemRowState>>) -> Boolean) =

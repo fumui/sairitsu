@@ -27,6 +27,7 @@ import java.util.concurrent.atomic.AtomicInteger
 @OptIn(ExperimentalCoroutinesApi::class)
 class PostsViewModelTest {
     private lateinit var web: MockWebServer
+    private val viewModels = TestViewModels()
     private val p2Calls = AtomicInteger()
 
     private fun summary(name: String) = """{"name":"$name","title":"Post $name","author":"Ann","time":1000}"""
@@ -54,11 +55,12 @@ class PostsViewModelTest {
 
     @After
     fun tearDown() {
+        viewModels.close()
         Dispatchers.resetMain()
         runCatching { web.shutdown() }
     }
 
-    private fun vm() = PostsViewModel(ItemApi(ServerAddress(web.url("/")), OkHttpClient()))
+    private fun vm() = viewModels.add(PostsViewModel(ItemApi(ServerAddress(web.url("/")), OkHttpClient())))
 
     /** Waits (event-driven, on a real clock) for [PostsViewModel.details] to satisfy [condition]. */
     private suspend fun PostsViewModel.await(condition: (Loadable<PostView>) -> Boolean) =
