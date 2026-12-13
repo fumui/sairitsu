@@ -26,6 +26,7 @@
 #include "modes/replay.h"
 #include "modes/replay_file.h"
 #include "modes/watch_session.h"
+#include "util/frame_log.h"
 #include "vm/program.h"
 
 namespace {
@@ -53,6 +54,8 @@ struct Runtime {
     // The last Play run's replay files (replayStatus). Shared with the loop and its detached writer threads, which may
     // outlive the loop and this Runtime.
     const std::shared_ptr<sr::modes::ReplaySlot> replay = std::make_shared<sr::modes::ReplaySlot>();
+    // Where a Play's frame log goes (setFrameLog; empty: no log). Read by the next start.
+    std::filesystem::path frame_log_dir;
     // The replay the running Watch plays (start's replayIn; null: none). The session and the loop point at it, so it is
     // replaced only after the loop has stopped, and declared before the loop (destroyed after it).
     std::unique_ptr<sr::modes::Replay> watch_replay;
@@ -226,15 +229,16 @@ sr::modes::Replay read_replay(const std::filesystem::path& path) {
 }
 
 // Runs a level in Watch or Play on `window` (the steps of NativeRuntime.start); a Play run's replay goes to
-// `replay_out` (empty: none) through `slot`; a Watch plays `watch_replay` (null: none; it outlives the loop). Throws
-// LoadError (CompileError included).
+// `replay_out` (empty: none) through `slot`; a Watch plays `watch_replay` (null: none; it outlives the loop). A Play's
+// frames are logged into `log_dir` (empty: not). Throws LoadError (CompileError included).
 std::unique_ptr<sr::android::GameplayLoop> start_session(const sr::data::LoadedLevel& level,
                                                          const sr::android::PreparedAudio* prepared,
                                                          ANativeWindow* window, jint mode, std::vector<float> options,
                                                          const std::vector<float>& settings,
                                                          std::filesystem::path replay_out,
                                                          std::shared_ptr<sr::modes::ReplaySlot> slot,
-                                                         const sr::modes::Replay* watch_replay, std::string& error) {
+                                                         const sr::modes::Replay* watch_replay,
+                                                         const std::filesystem::path& log_dir, std::string& error) {
     const int32_t width = ANativeWindow_getWidth(window), height = ANativeWindow_getHeight(window);
     if (width <= 0 || height <= 0) throw sr::data::LoadError("the surface has no size");
     if (mode == kModePlay) watch_replay = nullptr;  // a replay is only watched
@@ -272,11 +276,31 @@ std::unique_ptr<sr::android::GameplayLoop> start_session(const sr::data::LoadedL
         replay.options = all_options(level, config.options);
         replay.slot = std::move(slot);
     }
+    std::unique_ptr<sr::FrameLog> log;
+    if (mode == kModePlay && !log_dir.empty()) {
+        try {
+            log = std::make_unique<sr::FrameLog>(log_dir);
+        } catch (const std::exception& e) {  // the level runs without it
+            __android_log_print(ANDROID_LOG_WARN, "sairitsu_runtime", "No frame log: %s", e.what());
+        }
+    }
     return sr::android::GameplayLoop::start(window, level, prepared, std::move(session), env.aspect, audio,
-                                            std::move(replay), watch_replay, error);
+                                            std::move(replay), watch_replay, std::move(log), error);
 }
 
 }  // namespace
+
+extern "C" JNIEXPORT void JNICALL
+Java_my_fumui_sairitsu_gameplay_NativeRuntime_setFrameLog(JNIEnv* env, jobject, jlong handle, jstring dir) {
+    Runtime* rt = from_handle(handle);
+    if (rt == nullptr) return;
+    try {
+        rt->frame_log_dir = dir != nullptr ? std::filesystem::path(to_string(env, dir)) : std::filesystem::path();
+    } catch (const JavaExceptionPending&) {  // thrown in Kotlin
+    } catch (...) {
+        rt->frame_log_dir.clear();
+    }
+}
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_my_fumui_sairitsu_gameplay_NativeRuntime_start(
@@ -307,7 +331,7 @@ Java_my_fumui_sairitsu_gameplay_NativeRuntime_start(
         if (replay_out != nullptr) out = std::filesystem::path(to_string(env, replay_out));
         rt->set_loop(start_session(*rt->level, rt->audio.get(), window, mode, to_floats(env, options),
                                    to_floats(env, settings), std::move(out), rt->replay, rt->watch_replay.get(),
-                                   error));
+                                   rt->frame_log_dir, error));
     } catch (const JavaExceptionPending&) {
         ANativeWindow_release(window);
         return nullptr;  // the pending exception is thrown in Kotlin

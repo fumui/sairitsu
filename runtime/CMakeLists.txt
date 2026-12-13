@@ -22,6 +22,7 @@ endif()
 
 set(SR_SOURCES
     src/util/fp.cpp
+    src/util/frame_log.cpp
     src/data/gzip.cpp
     src/data/zip.cpp
     src/data/json.cpp
@@ -109,6 +110,7 @@ if(SR_ANDROID)
         src/render/shaders.cpp
         src/render/gl_renderer.cpp
         src/android/aaudio_output.cpp
+        src/android/frame_probe.cpp
         src/android/gameplay_loop.cpp
         src/android/jni_bridge.cpp
         src/android/render_at_times.cpp
@@ -173,6 +175,7 @@ if(NOT SR_ANDROID)
     set(SR_TEST_SOURCES
         tests/main.cpp
         tests/util/fp_test.cpp
+        tests/util/frame_log_test.cpp
         tests/data/gzip_test.cpp
         tests/data/engine_data_test.cpp
         tests/data/level_data_test.cpp

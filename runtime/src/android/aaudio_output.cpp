@@ -122,6 +122,11 @@ void AAudioOutput::set_paused(bool paused) {
     }
 }
 
+int32_t AAudioOutput::xruns() {
+    std::unique_lock<std::mutex> lock(stream_mutex_, std::try_to_lock);
+    return lock.owns_lock() && stream_ != nullptr ? AAudioStream_getXRunCount(stream_) : -1;
+}
+
 bool AAudioOutput::poll(audio::MusicClock& clock) {
     std::unique_lock<std::mutex> lock(stream_mutex_, std::try_to_lock);
     if (!lock.owns_lock()) return gave_up_.load();  // a reopen is in progress: the clock holds

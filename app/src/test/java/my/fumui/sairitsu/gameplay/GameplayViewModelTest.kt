@@ -373,6 +373,32 @@ class GameplayViewModelTest {
         }
     }
 
+    @Test
+    fun onClosedRunsAfterTheRuntimeClosed() = test {
+        val order = Collections.synchronizedList(mutableListOf<String>())
+        val done = CountDownLatch(1)
+        val closing = object : LevelRuntime by FakeRuntime() {
+            override fun close() {
+                order += "close"
+            }
+        }
+        val store = ViewModelStore()
+        val factory = viewModelFactory {
+            initializer {
+                GameplayViewModel(server, "lvl", fetcher, closing, dispatcher, onClosed = {
+                    order += "onClosed"
+                    done.countDown()
+                })
+            }
+        }
+        ViewModelProvider.create(store, factory)[GameplayViewModel::class]
+        advanceUntilIdle()
+        assertEquals(emptyList<String>(), order)
+        store.clear()
+        assertTrue("onClosed never ran", done.await(5, TimeUnit.SECONDS))
+        assertEquals(listOf("close", "onClosed"), order)
+    }
+
     /**
      * Blocks inside load until released, and records every call that starts after close. Not
      * synchronized, so it stands for the worst interleaving the real monitor might allow.

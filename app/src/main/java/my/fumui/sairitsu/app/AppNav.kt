@@ -494,7 +494,7 @@ fun AppNav(services: AppServices, onExit: () -> Unit) {
             CollectionScreen(vm, localizer, player, launchers, onBack = { nav.popFrom(entry) })
         }
         composable<SettingsRoute> { entry ->
-            SettingsScreen(services.settings, services.library, services.items, services.itemPictures, onBack = { nav.popFrom(entry) })
+            SettingsScreen(services.settings, services.library, services.items, services.itemPictures, services.debugLogs, onBack = { nav.popFrom(entry) })
         }
     }
 }

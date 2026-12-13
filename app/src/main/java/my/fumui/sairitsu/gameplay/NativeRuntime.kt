@@ -39,6 +39,12 @@ object NativeRuntime {
     ): String?
 
     /**
+     * The debug log: every later Play [start] writes its frames' timing into [dir] (`attempt-001.csv`, ...; the
+     * directory must exist), a file per attempt. Null turns it off. Never called while [start] runs.
+     */
+    external fun setFrameLog(handle: Long, dir: String?)
+
+    /**
      * Play: the last run's replay files, a ReplayStatus code: 0 none (no run ended yet, a retry, a quit), 1 writing,
      * 2 ready, 3 failed. Cheap; never waits on the write.
      */
@@ -248,6 +254,9 @@ interface LevelRuntime {
         replayIn: File? = null,
     ): String?
 
+    /** The debug log's directory for every later Play start (see [NativeRuntime.setFrameLog]); null: no log. */
+    fun setFrameLog(dir: File?) = Unit
+
     /** Play: whether the replay of the run that ended is being written, ready (both files) or failed. */
     fun replayStatus(): ReplayStatus = ReplayStatus.None
 
@@ -339,6 +348,11 @@ class NativeLevelRuntime : LevelRuntime {
         return NativeRuntime.start(
             handle, surface, mode.ordinal, options, settings, replayOut?.absolutePath, replayIn?.absolutePath,
         )
+    }
+
+    @Synchronized
+    override fun setFrameLog(dir: File?) {
+        if (handle != 0L) NativeRuntime.setFrameLog(handle, dir?.absolutePath)
     }
 
     // Like fault: not @Synchronized, the UI thread polls it while start() may hold the lock.

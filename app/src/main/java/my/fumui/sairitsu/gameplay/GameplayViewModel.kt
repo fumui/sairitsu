@@ -139,6 +139,8 @@ class GameplayViewModel(
     private val replay: ReplayRef? = null,
     /** The items saved on this device, for the pickers of the options screen. */
     private val savedItems: () -> List<SavedItem> = { emptyList() },
+    /** Runs once the runtime has closed, on a background thread: the screen is gone for good. */
+    private val onClosed: () -> Unit = {},
 ) : ViewModel() {
     private val _levelInfo = MutableStateFlow<LevelItem?>(null)
 
@@ -966,7 +968,10 @@ class GameplayViewModel(
     override fun onCleared() {
         // The native load cannot be interrupted, and close waits for it; keep that off the main thread.
         // viewModelScope is already cancelled, so a load that finishes now updates nothing.
-        thread(name = "gameplay-close") { runtime.close() }
+        thread(name = "gameplay-close") {
+            runtime.close()
+            onClosed()
+        }
     }
 
     /** Last played: for the Play list's "Last played" sort. A failure only loses the time stamp. */

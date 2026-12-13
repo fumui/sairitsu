@@ -34,6 +34,14 @@ class SettingsStoreTest {
     }
 
     @Test
+    fun debugLogIsOffUntilSet() = runBlocking {
+        val store = SettingsStore(MemoryStore())
+        assertEquals(false, store.debugLog.first())
+        store.setDebugLog(true)
+        assertEquals(true, store.debugLog.first())
+    }
+
+    @Test
     fun storeRoundTripsOptionsAndSettings() = runBlocking {
         val store = SettingsStore(MemoryStore())
         assertEquals(AppSettings(), store.settings.first())
