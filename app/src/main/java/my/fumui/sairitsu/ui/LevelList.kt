@@ -117,9 +117,10 @@ fun LevelList(
     emptyText: String = "No levels match these filters",
     /** Multi-select (long-press to start); null: none. */
     selection: LevelSelection? = null,
+    /** [list]'s items as rows; a caller with a large list passes them built off the main thread. */
+    groups: List<LevelGroup> = remember(list.items) { groupLevels(list.items) },
 ) {
     val listState = rememberLazyListState()
-    val groups = remember(list.items) { groupLevels(list.items) }
     val currentGroups by rememberUpdatedState(groups)
     val currentList by rememberUpdatedState(list)
     val loadMore by rememberUpdatedState(onLoadMore)

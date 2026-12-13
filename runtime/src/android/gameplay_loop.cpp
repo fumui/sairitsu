@@ -5,6 +5,7 @@
 #include <android/data_space.h>
 #include <android/log.h>
 #include <android/looper.h>
+#include <sched.h>
 
 #include <algorithm>
 #include <chrono>
@@ -21,6 +22,7 @@
 #include <vector>
 
 #include "android/aaudio_output.h"
+#include "android/frame_probe.h"
 #include "audio/mixer.h"
 #include "audio/music_clock.h"
 #include "audio/resample.h"
@@ -44,6 +46,7 @@ namespace {
 constexpr char kTag[] = "sairitsu_runtime";
 constexpr int64_t kReportEveryNs = 10'000'000'000;  // frame statistics in logcat every 10 s
 constexpr int64_t kFpsEveryNs = 500'000'000;         // the FPS counter's window
+constexpr int64_t kXrunsEvery = 60;                 // frames between two reads of the stream's underruns
 constexpr int64_t kLogFirstFrames = 8;              // the first frames' times in logcat (the -2 s start check)
 // The mixer's music time 0 is time::kPreRoll (2 s) into the stream and the picture runs through the
 // negative times before it (FrameClock's start).
@@ -100,7 +103,7 @@ std::unique_ptr<PreparedAudio> prepare_audio(const data::LoadedLevel& level) {
 struct GameplayLoop::State {
     State(ANativeWindow* w, const data::LoadedLevel& l, const PreparedAudio* p,
           std::unique_ptr<modes::Session> s, float a, const AudioSettings& au, ReplayRecording r,
-          const modes::Replay* wr)
+          const modes::Replay* wr, std::unique_ptr<FrameLog> fl)
         : window(w),
           level(l),
           prepared(p),
@@ -108,6 +111,7 @@ struct GameplayLoop::State {
           aspect(a),
           audio_settings(au),
           replay(std::move(r)),
+          log(std::move(fl)),
           frame_clock(session->times()) {
         play = dynamic_cast<modes::PlaySession*>(session.get());
         const audio::Pcm& bgm = level.bgm_pcm;
@@ -128,6 +132,14 @@ struct GameplayLoop::State {
     float aspect;  // Runtime Environment's
     AudioSettings audio_settings;
     ReplayRecording replay;
+    // The debug log (null: off) and what it reads, render thread only. `log_clock` is the reading at the last drawn
+    // frame's start, empty after a break (log_event).
+    const std::unique_ptr<FrameLog> log;
+    ThreadClock thread_clock;
+    ShownTimes shown_times;
+    std::optional<ThreadClock::Reading> log_clock;
+    int64_t frame_touch_events = 0;  // pointer events fed to this frame
+    int32_t log_xruns = -1;
     std::atomic<bool> stopping{false};
     ALooper* looper = nullptr;  // set by the thread (acquired) before it reports setup; released by stop()
     std::promise<std::string> ready;
@@ -155,6 +167,7 @@ struct GameplayLoop::State {
     time::FrameClock frame_clock;
     int64_t start_ns = -1;
     int64_t period_ns = kPresentLatencyNs;  // the display's frame period (API 33+: from the frame timelines)
+    bool knows_display = false;  // API 33+: period_ns and the present times come from the display, not from a guess
     int64_t pipeline_ns = kPresentLatencyNs;  // the current frame's expected present time minus its vsync time
     // Read by the UI thread (overlay(), fault()).
     std::atomic<float> shown_time{float(-kPreRoll)};  // the last frame's music time
@@ -244,6 +257,13 @@ using State = GameplayLoop::State;
 
 const char* mode_name(const State& s) { return s.play ? "Play" : "Watch"; }
 
+// Debug log: a break in the run at music time `t` (`what`: a string literal). The next frame's gap isn't a stutter.
+void log_event(State& s, const char* what, double t) {
+    if (!s.log) return;
+    s.log->event(what, steady_ns() / 1000, int64_t(t * 1000));
+    s.log_clock.reset();
+}
+
 std::string egl_error(const char* what) {
     char text[64];
     std::snprintf(text, sizeof text, "%s failed (EGL 0x%04x)", what, unsigned(eglGetError()));
@@ -305,6 +325,7 @@ std::string make_surface(State& s) {
     }
     if (eglMakeCurrent(s.display, s.surface, s.surface, s.context) != EGL_TRUE) return egl_error("eglMakeCurrent");
     eglSwapInterval(s.display, 1);
+    if (s.log) s.shown_times.attach(s.display, s.surface);
     if (__builtin_available(android 30, *)) {
         if (ANativeWindow_setFrameRate(s.window, 120.0f, ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_FIXED_SOURCE) != 0)
             SR_LOGW("ANativeWindow_setFrameRate(120) failed");
@@ -364,6 +385,7 @@ std::string setup(State& s) {
             s.renderer->lightweight() ? "lightweight" : "standard",
             reinterpret_cast<const char*>(glGetString(GL_RENDERER)), ms_since(start), s.renderer->blur_ms());
     setup_audio(s);
+    log_event(s, "start", -kPreRoll);
     return {};
 }
 
@@ -421,6 +443,7 @@ void set_fault(State& s, const char* label, const std::string& detail, double ti
     s.faulted.store(true);
     s.accepting.store(false);
     s.done = true;
+    log_event(s, "fault", time);
     // Always on the render thread, which owns the audio objects, and frame() never runs again: stop the BGM and any
     // looped voice now, instead of letting them play on under the fault message.
     teardown_audio(s);
@@ -436,7 +459,8 @@ void feed_touches(State& s, double frame_time, bool paused) {
         std::lock_guard<std::mutex> lock(s.touch_mutex);
         raw.swap(s.raw_touches);
     }
-    if (!paused) s.touch_events += int64_t(raw.size());
+    s.frame_touch_events = int64_t(raw.size());
+    if (!paused) s.touch_events += s.frame_touch_events;
     // The frame-timeline map (drain_touches has the rule): the same map the frame's own music time comes from, the
     // audio clock or, without an audio stream, the vsync clock.
     modes::drain_touches(raw, s.pool, paused, s.width, s.height, s.audio_settings.input_offset, s.pipeline_ns,
@@ -513,6 +537,7 @@ void finish_play(State& s, double t, bool partial) {
     s.accepting.store(false);
     s.play_status.store(GameplayLoop::kPlayEnded);
     s.done = true;
+    log_event(s, partial ? "quit" : "end", t);
     SR_LOGI("Play %s at %.3f s after %lld frames: %s, arcade %d, accuracy %d, combo %d, P %d G %d Good %d M %d of %d; "
             "%zu judgments counted",
             partial ? "quit" : "ended", t, static_cast<long long>(s.frames), modes::grade_name(r.grade),
@@ -531,6 +556,7 @@ void pause_play(State& s) {
         s.paused_time = double(s.shown_time.load());
         if (s.mixer) s.mixer->pause(s.mixer->music_to_frame(s.paused_time));
         SR_LOGI("Play paused at %.3f s", s.paused_time);
+        log_event(s, "pause", s.paused_time);
     }
     s.phase = State::Phase::Paused;
     s.countdown_left.store(0);
@@ -557,6 +583,7 @@ bool resume_play(State& s, int64_t present_ns, int64_t overshoot_ns) {
     s.countdown_left.store(0);
     s.accepting.store(true);
     SR_LOGI("Play resumed at %.3f s (+%.4f s)", s.paused_time, d);
+    log_event(s, "resume", s.paused_time);
     return true;
 }
 
@@ -598,6 +625,8 @@ void retry_play(State& s, int64_t present_ns) {
     s.accepting.store(true);
     ++s.retries;
     SR_LOGI("Play retry %lld: back at %.1f s", static_cast<long long>(s.retries), kRestart);
+    if (s.log) s.log->next_attempt();
+    log_event(s, "retry", kRestart);
 }
 
 // Play, at the start of each frame: follows what the UI asked for (quit, retry, pause, resume), advances the countdown.
@@ -742,6 +771,8 @@ void hold_at_end(State& s, double t) {
 
 // One frame: `frame_ns` is its vsync, `present_ns` when it is expected on screen (both CLOCK_MONOTONIC).
 void frame(State& s, int64_t frame_ns, int64_t present_ns) {
+    const int64_t entry_ns = s.log ? steady_ns() : 0;
+    const ThreadClock::Reading entry_clock = s.log ? s.thread_clock.read() : ThreadClock::Reading{};
     if (s.start_ns < 0) {
         s.start_ns = present_ns;
         s.report_ns = frame_ns;
@@ -779,8 +810,10 @@ void frame(State& s, int64_t frame_ns, int64_t present_ns) {
     s.shown_time.store(float(t));
 
     const auto begin = std::chrono::steady_clock::now();
+    const int64_t begin_ns = s.log ? steady_ns() : 0;
     if (s.play) feed_touches(s, t, /*paused=*/false);
     const modes::FrameOutput& out = s.session->step(ft);
+    const int64_t stepped_ns = s.log ? steady_ns() : 0;
     s.last_out = &out;
     // After the step, as srun's play harness; the ending frame runs no system, so nothing is recorded there.
     if (s.recorder && !out.ended) s.recorder->frame(t, s.frame_touches);
@@ -847,11 +880,14 @@ void frame(State& s, int64_t frame_ns, int64_t present_ns) {
     // Watch with a replay: where the fingers were at this time, over the sprites.
     std::vector<modes::ReplayMarker> markers;
     if (s.watch_replay) markers = modes::replay_markers(*s.watch_replay, t, s.aspect);
+    const int64_t built_ns = s.log ? steady_ns() : 0;
     s.renderer->draw(sprites, background, particles, {}, markers);  // built-in UI: Compose draws it
+    const int64_t drawn_ns = s.log ? steady_ns() : 0;
     if (!s.renderer->error().empty() && !s.gl_error_logged) {
         SR_LOGE("%s (frame %lld)", s.renderer->error().c_str(), static_cast<long long>(s.frames));
         s.gl_error_logged = true;
     }
+    if (s.log) s.shown_times.before_swap(s.frames + 1);
     if (eglSwapBuffers(s.display, s.surface) != EGL_TRUE) {
         const std::string detail = egl_error("eglSwapBuffers");
         SR_LOGE("%s stopped at %.3f s: %s", mode_name(s), t, detail.c_str());
@@ -860,6 +896,33 @@ void frame(State& s, int64_t frame_ns, int64_t present_ns) {
     }
     const double ms = ms_since(begin);
     ++s.frames;
+    if (s.log) {
+        const int64_t swapped_ns = steady_ns();
+        if (s.frames % kXrunsEvery == 1) s.log_xruns = s.output ? s.output->xruns() : -1;
+        FrameSample f{};
+        f.frame = s.frames;
+        f.vsync_us = frame_ns / 1000;
+        f.period_us = s.knows_display ? s.period_ns / 1000 : -1;
+        f.present_us = s.knows_display ? (present_ns - frame_ns) / 1000 : -1;
+        f.late_us = (entry_ns - frame_ns) / 1000;
+        f.audio_us = (begin_ns - entry_ns) / 1000;
+        f.step_us = (stepped_ns - begin_ns) / 1000;
+        f.build_us = (built_ns - stepped_ns) / 1000;
+        f.draw_us = (drawn_ns - built_ns) / 1000;
+        f.swap_us = (swapped_ns - drawn_ns) / 1000;
+        f.cpu_us = s.log_clock ? entry_clock.cpu_us - s.log_clock->cpu_us : -1;
+        f.wait_us = s.log_clock && entry_clock.wait_us >= 0 ? entry_clock.wait_us - s.log_clock->wait_us : -1;
+        f.core = sched_getcpu();
+        f.time_ms = int64_t(t * 1000);
+        f.delta_us = int64_t(double(ft.delta) * 1e6);
+        f.sprites = int64_t(sprites.size());
+        f.touches = s.frame_touch_events;
+        f.xruns = s.log_xruns;
+        f.dropped = s.mixer ? int64_t(s.mixer->dropped()) : 0;
+        s.log->frame(f);
+        s.log_clock = entry_clock;
+        s.shown_times.poll(*s.log);
+    }
     ++s.window_frames;
     if (s.fps_from_ns == 0) {
         s.fps_from_ns = frame_ns;
@@ -921,6 +984,7 @@ void on_vsync(const AChoreographerFrameCallbackData* data, void* user) {
                 AChoreographerFrameCallbackData_getFrameTimelineExpectedPresentationTimeNanos(data, preferred + 1);
             if (next_ns > present_ns) static_cast<State*>(user)->period_ns = next_ns - present_ns;
         }
+        static_cast<State*>(user)->knows_display = true;
         on_frame_at(*static_cast<State*>(user), frame_ns, present_ns);
     }
 }
@@ -1045,9 +1109,11 @@ std::unique_ptr<GameplayLoop> GameplayLoop::start(ANativeWindow* window, const d
                                                   const PreparedAudio* prepared,
                                                   std::unique_ptr<modes::Session> session, float aspect,
                                                   const AudioSettings& audio, ReplayRecording replay,
-                                                  const modes::Replay* watch_replay, std::string& error) {
+                                                  const modes::Replay* watch_replay, std::unique_ptr<FrameLog> log,
+                                                  std::string& error) {
     std::unique_ptr<GameplayLoop> loop(new GameplayLoop(std::make_unique<State>(
-        window, level, prepared, std::move(session), aspect, audio, std::move(replay), watch_replay)));
+        window, level, prepared, std::move(session), aspect, audio, std::move(replay), watch_replay,
+        std::move(log))));
     // From here the loop owns a reference: stop() (the destructor too, if std::thread throws) releases it.
     ANativeWindow_acquire(window);
     std::future<std::string> ready = loop->state_->ready.get_future();
@@ -1306,6 +1372,7 @@ bool GameplayLoop::detach_surface() {
         }
         if (s->output) s->output->set_paused(true);  // nothing plays or renders in the background
         SR_LOGI("Play surface detached");
+        log_event(*s, "detach", s->paused_time);
     });
 }
 
@@ -1337,6 +1404,7 @@ bool GameplayLoop::attach_surface(ANativeWindow* window, std::string& error) {
         }
         if (!s->posted) post(*s);
         SR_LOGI("Play surface attached");
+        log_event(*s, "attach", s->paused_time);
     });
     if (!ran) {
         error = "the render thread did not answer";

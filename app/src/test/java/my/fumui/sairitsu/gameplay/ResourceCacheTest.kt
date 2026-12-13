@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Rule
@@ -129,13 +130,30 @@ class ResourceCacheTest {
     }
 
     @Test
-    fun pathOfDoesNoIo() {
+    fun uriOfDoesNotTouchLastModified() {
         val dir = tmp.newFolder("m")
         val cache = ResourceCache(dir)
         put(cache, "a", 1, 1000, dir)
-        assertEquals(File(dir, "a"), cache.pathOf("a"))
+        cache.uriOf("a")
         assertEquals(1000L, dir.resolve("a").lastModified())
-        assertEquals(File(dir, "missing"), cache.pathOf("missing"))
+    }
+
+    @Test
+    fun uriOfIsTheFilesUri() {
+        val dir = File(tmp.newFolder("n"), "with space é")
+        val cache = ResourceCache(dir)
+        cache.put("a-B_9", null) { it.write(1) }
+        assertEquals(File(dir, "a-B_9").toURI().toString(), cache.uriOf("a-B_9"))
+        assertEquals(File(dir, "missing").toURI().toString(), cache.uriOf("missing"))
+    }
+
+    @Test
+    fun badKeysAreRejected() {
+        val cache = ResourceCache(tmp.newFolder("o"))
+        for (key in listOf("", "..", "a/b", "a\\b", "a b", "é", "a\n")) {
+            assertThrows(key, IllegalArgumentException::class.java) { cache.has(key) }
+            assertThrows(key, IllegalArgumentException::class.java) { cache.uriOf(key) }
+        }
     }
 
     @Test

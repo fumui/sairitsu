@@ -29,6 +29,7 @@ import java.util.concurrent.atomic.AtomicInteger
 @OptIn(ExperimentalCoroutinesApi::class)
 class PlaylistsViewModelTest {
     private lateinit var web: MockWebServer
+    private val viewModels = TestViewModels()
     private val p2Calls = AtomicInteger()
 
     private fun level(name: String) = """{"name":"$name","title":"Level $name"}"""
@@ -59,6 +60,7 @@ class PlaylistsViewModelTest {
 
     @After
     fun tearDown() {
+        viewModels.close()
         Dispatchers.resetMain()
         runCatching { web.shutdown() }
     }
@@ -69,33 +71,33 @@ class PlaylistsViewModelTest {
 
     @Test
     fun playlistsDecodeFromPager() = runTest {
-        val vm = PlaylistsViewModel(api())
+        val vm = viewModels.add(PlaylistsViewModel(api()))
         val playlists = await { vm.playlists.first { it.isNotEmpty() } }
         assertEquals(listOf("p1", "p2"), playlists.map { it.name })
     }
 
     @Test
     fun detailsReturnsFullLevels() = runTest {
-        val vm = PlaylistsViewModel(api())
+        val vm = viewModels.add(PlaylistsViewModel(api()))
         val details = await { vm.details("p1") }
         assertEquals(listOf("a", "b", "c"), details.getOrThrow().levels.map { it.name })
     }
 
     @Test
     fun detailsFailureIsResultFailure() = runTest {
-        val vm = PlaylistsViewModel(api())
+        val vm = viewModels.add(PlaylistsViewModel(api()))
         assertTrue(await { vm.details("p2") }.isFailure)
     }
 
     @Test
     fun detailsDropDuplicateLevels() = runTest {
-        val vm = PlaylistsViewModel(api())
+        val vm = viewModels.add(PlaylistsViewModel(api()))
         assertEquals(listOf("a", "b"), await { vm.details("dup") }.getOrThrow().levels.map { it.name })
     }
 
     @Test
     fun requestSaveShowsLoadingThenReady() = runTest {
-        val vm = PlaylistsViewModel(api())
+        val vm = viewModels.add(PlaylistsViewModel(api()))
         vm.requestSave("p1")
         assertEquals("p1", vm.saveRequest.value?.name)
         val ready = await { vm.saveRequest.first { it?.playlist is Loadable.Ready } }!!
@@ -106,7 +108,7 @@ class PlaylistsViewModelTest {
 
     @Test
     fun newerRequestWins() = runTest {
-        val vm = PlaylistsViewModel(api())
+        val vm = viewModels.add(PlaylistsViewModel(api()))
         vm.requestSave("slow")
         vm.requestSave("p1")
         await { vm.saveRequest.first { it?.playlist is Loadable.Ready } }
@@ -118,7 +120,7 @@ class PlaylistsViewModelTest {
 
     @Test
     fun requestFailureIsError() = runTest {
-        val vm = PlaylistsViewModel(api())
+        val vm = viewModels.add(PlaylistsViewModel(api()))
         vm.requestSave("p2")
         val failed = await { vm.saveRequest.first { it?.playlist is Loadable.Error } }
         assertEquals("p2", failed?.name)
@@ -126,7 +128,7 @@ class PlaylistsViewModelTest {
 
     @Test
     fun playlistViewModelLoadsAndRetries() = runTest {
-        val vm = PlaylistViewModel(api(), "p2")
+        val vm = viewModels.add(PlaylistViewModel(api(), "p2"))
         await { vm.playlist.first { it is Loadable.Error } }
         vm.retry()
         val ready = await { vm.playlist.first { it is Loadable.Ready } } as Loadable.Ready

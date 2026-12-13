@@ -12,6 +12,8 @@ import my.fumui.sairitsu.data.ServerConfigStore
 import my.fumui.sairitsu.data.ServerListStore
 import my.fumui.sairitsu.data.ServerApi
 import my.fumui.sairitsu.data.httpClientBuilder
+import my.fumui.sairitsu.debuglog.CrashReports
+import my.fumui.sairitsu.debuglog.DebugLogStore
 import my.fumui.sairitsu.gameplay.DataStoreResultStore
 import my.fumui.sairitsu.gameplay.FileRunHistory
 import my.fumui.sairitsu.gameplay.ReplayStore
@@ -25,6 +27,7 @@ import my.fumui.sairitsu.gameplay.ItemLibrary
 import my.fumui.sairitsu.gameplay.ItemPictures
 import my.fumui.sairitsu.gameplay.ItemMigration
 import my.fumui.sairitsu.library.CollectionStore
+import my.fumui.sairitsu.library.LevelItemCache
 import my.fumui.sairitsu.library.Library
 import my.fumui.sairitsu.library.DownloadService
 import my.fumui.sairitsu.library.DownloadState
@@ -66,6 +69,9 @@ class AppServices private constructor(context: Context) {
     val cache = ResourceCache(File(context.filesDir, "resources"))
     val library = Library(LibraryIndex(File(context.filesDir, "library.json")), cache)
 
+    /** The downloaded levels as list rows, shared by Play and the collection screens. */
+    val levelItems = LevelItemCache(cache::uriOf)
+
     /** After [library]: loading prunes members the (already loaded) library index doesn't have. */
     val collections = CollectionStore(File(context.filesDir, "collections.json")) {
         library.index.entries.value.mapTo(HashSet()) { it.key }
@@ -89,6 +95,13 @@ class AppServices private constructor(context: Context) {
                 .collect { active -> if (active) DownloadService.start(context) }
         }
     }
+
+    /** The debug log of the latest play ("Debug log" in Settings). Not in filesDir: it stays out of backups. */
+    val debugLogs = DebugLogStore(File(context.noBackupFilesDir, "debuglog"))
+    private val crashes = scope.launch { CrashReports.collect(context, debugLogs) }
+
+    /** Waits until a crash during the last recorded play is in its log, so a new play doesn't replace it first. */
+    suspend fun crashesCollected() = crashes.join()
 
     /** "Download all as collection" for a server's playlists. */
     val playlistSaver = PlaylistSaver(

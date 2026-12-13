@@ -134,6 +134,13 @@ class SettingsStore(private val store: DataStore<Preferences>) {
         store.edit { it[SHOW_FPS] = on }
     }
 
+    /** "Debug log": every Play is recorded for a later look at a stutter or crash (see debuglog). Default off. */
+    val debugLog: Flow<Boolean> = store.data.map { it[DEBUG_LOG] ?: false }
+
+    suspend fun setDebugLog(on: Boolean) {
+        store.edit { it[DEBUG_LOG] = on }
+    }
+
     /** The [kind] item chosen for [level] on [server] (a [my.fumui.sairitsu.data.ServerAddress.linkAddress]). */
     fun levelItem(kind: ItemKind, server: String, level: String): Flow<ItemSelection> =
         store.data.map { decodeItem(it[levelItemKey(kind, server, level)], ItemSelection.UseEngine) }
@@ -222,6 +229,7 @@ class SettingsStore(private val store: DataStore<Preferences>) {
         val ITEMS_MIGRATED = booleanPreferencesKey("items_migrated")
         val SAVE_LEVELS_I_PLAY = booleanPreferencesKey("save_levels_i_play")
         val SHOW_FPS = booleanPreferencesKey("show_fps")
+        val DEBUG_LOG = booleanPreferencesKey("debug_log")
         val NOTIFICATIONS_ASKED = booleanPreferencesKey("notifications_asked")
         val EFFECT_VOLUME = floatPreferencesKey("effect_volume")
         val BGM_VOLUME = floatPreferencesKey("bgm_volume")

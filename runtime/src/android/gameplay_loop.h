@@ -14,6 +14,7 @@
 #include "modes/replay_file.h"
 #include "modes/session.h"
 #include "render/ui.h"
+#include "util/frame_log.h"
 #include "vm/interpreter.h"
 
 namespace sr::android {
@@ -67,13 +68,15 @@ public:
     // loop's lifetime; `level` and `prepared` (may be null) must outlive the loop; `session` is prepared; `aspect` is
     // the session's Runtime Environment aspect (the background blur uses it); `replay` says where a Play run's replay
     // goes (ReplayRecording); `watch_replay` (Watch, may be null; must outlive the loop) is the replay the Watch
-    // session plays, whose touches the loop draws as markers and whose Misses and Goods tick the bar's track.
+    // session plays, whose touches the loop draws as markers and whose Misses and Goods tick the bar's track; `log`
+    // (Play, may be null) is the debug log every frame goes to.
     // Returns null with `error` set when setup fails.
     static std::unique_ptr<GameplayLoop> start(ANativeWindow* window, const data::LoadedLevel& level,
                                                const PreparedAudio* prepared,
                                                std::unique_ptr<modes::Session> session, float aspect,
                                                const AudioSettings& audio, ReplayRecording replay,
-                                               const modes::Replay* watch_replay, std::string& error);
+                                               const modes::Replay* watch_replay, std::unique_ptr<FrameLog> log,
+                                               std::string& error);
     ~GameplayLoop();  // stop()
 
     GameplayLoop(const GameplayLoop&) = delete;

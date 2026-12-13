@@ -9,6 +9,8 @@ Features:
 - Browse and search level servers, with level details, previews and server-provided sections.
 - An offline library of downloaded levels, with collections.
 - Watch mode with seeking and looping, and Play mode with pause, retry, results, run history and saved replays.
+- An optional debug log (Settings, Troubleshooting) that records your last play, so a stutter or crash can be looked at
+  later. It stays on the device until you export it.
 - A deterministic runtime: the same level and inputs give the same frames, on the PC and on the device.
 
 Sairitsu ships with no server configured: it only talks to servers you add yourself.

@@ -46,6 +46,10 @@ public:
     // paused, so the caller moves the music clock to the mixer's frame when it starts again.
     void set_paused(bool paused);
 
+    // Render thread, for the debug log: how often the current stream ran dry (a reopen starts over); -1 while there is
+    // none or it is being reopened.
+    int32_t xruns();
+
 private:
     AAudioOutput() = default;
 

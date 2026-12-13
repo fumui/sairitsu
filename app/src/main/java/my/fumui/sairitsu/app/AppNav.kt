@@ -7,6 +7,9 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.SnackbarHostState
@@ -47,6 +50,7 @@ import my.fumui.sairitsu.library.LevelStats
 import my.fumui.sairitsu.library.Membership
 import my.fumui.sairitsu.library.collectionNameError
 import my.fumui.sairitsu.library.membership
+import my.fumui.sairitsu.library.randomCoverKey
 import my.fumui.sairitsu.library.sortedByName
 import my.fumui.sairitsu.play.InAppPlayLauncher
 import my.fumui.sairitsu.play.Launchers
@@ -141,6 +145,10 @@ fun appLaunchers() = Launchers(
     levelOptions = InAppPlayLauncher(GameplayMode.Watch, optionsScreen = true),
 )
 
+/** The fade between screens. The NavHost default, 700 ms, makes every tap feel slow. */
+private const val FADE_IN_MS = 150
+private const val FADE_OUT_MS = 100
+
 /** The app's screens, starting at the Main Menu. [onExit] leaves the app (Exit, or back on the menu). */
 @Composable
 fun AppNav(services: AppServices, onExit: () -> Unit) {
@@ -151,20 +159,25 @@ fun AppNav(services: AppServices, onExit: () -> Unit) {
     val localizer = remember { Localizer(Localizer.serverLanguage(Locale.getDefault())) }
     val launchers = remember { appLaunchers() }
 
-    NavHost(nav, startDestination = MenuRoute) {
+    NavHost(
+        nav,
+        startDestination = MenuRoute,
+        // Back uses the same two.
+        enterTransition = { fadeIn(tween(FADE_IN_MS)) },
+        exitTransition = { fadeOut(tween(FADE_OUT_MS)) },
+    ) {
         composable<MenuRoute> {
             BackHandler(onBack = onExit)
             val entries by services.library.index.entries.collectAsState()
-            val covers = remember(entries) {
-                entries.mapNotNull { entry -> entry.coverKey?.let(services.cache::pathOf)?.toURI()?.toString() }
-            }
+            // A new pick each time the menu opens, kept while it stays open (downloads don't swap it).
+            val cover = remember(entries.any { it.coverKey != null }) { randomCoverKey(entries)?.let(services.cache::uriOf) }
             MenuScreen(
                 onPlay = { nav.navigate(LibraryRoute) },
                 onCollections = { nav.navigate(CollectionsRoute) },
                 onServers = { nav.navigate(ServersRoute) },
                 onSettings = { nav.navigate(SettingsRoute) },
                 onExit = onExit,
-                covers = covers,
+                cover = cover,
                 levelCount = entries.size,
             )
         }
@@ -438,7 +451,7 @@ fun AppNav(services: AppServices, onExit: () -> Unit) {
                 factory = viewModelFactory {
                     initializer {
                         LibraryViewModel(
-                            services.library, services.results, services.libraryQuery, services.runs,
+                            services.library, services.results, services.libraryQuery, services.levelItems, services.runs,
                             collections = services.collections,
                             readDetails = services.library::readDetails,
                         )
@@ -447,7 +460,6 @@ fun AppNav(services: AppServices, onExit: () -> Unit) {
             )
             LibraryScreen(
                 vm, localizer, player, launchers,
-                cacheFile = services.cache::pathOf,
                 onServers = { nav.navigate(ServersRoute) },
                 onBack = { nav.popFrom(entry) },
             )
@@ -460,7 +472,7 @@ fun AppNav(services: AppServices, onExit: () -> Unit) {
             )
             CollectionsScreen(
                 vm,
-                cacheFile = services.cache::pathOf,
+                coverUri = services.cache::uriOf,
                 onOpen = { nav.navigate(CollectionRoute(it)) },
                 onBack = { nav.popFrom(entry) },
             )
@@ -471,17 +483,18 @@ fun AppNav(services: AppServices, onExit: () -> Unit) {
                 factory = viewModelFactory {
                     initializer {
                         LibraryViewModel(
-                            services.library, services.results, queryStore = null, history = services.runs,
+                            services.library, services.results, queryStore = null, items = services.levelItems,
+                            history = services.runs,
                             collections = services.collections, scope = PickerScope.InCollection(id),
                             readDetails = services.library::readDetails,
                         )
                     }
                 },
             )
-            CollectionScreen(vm, localizer, player, launchers, cacheFile = services.cache::pathOf, onBack = { nav.popFrom(entry) })
+            CollectionScreen(vm, localizer, player, launchers, onBack = { nav.popFrom(entry) })
         }
         composable<SettingsRoute> { entry ->
-            SettingsScreen(services.settings, services.library, services.items, services.itemPictures, onBack = { nav.popFrom(entry) })
+            SettingsScreen(services.settings, services.library, services.items, services.itemPictures, services.debugLogs, onBack = { nav.popFrom(entry) })
         }
     }
 }

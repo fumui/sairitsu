@@ -15,7 +15,6 @@ import androidx.compose.ui.unit.dp
 import my.fumui.sairitsu.audio.PreviewPlayer
 import my.fumui.sairitsu.play.Launchers
 import my.fumui.sairitsu.text.Localizer
-import java.io.File
 
 /** Play: the downloaded levels, playable offline, with search, filters and sort. */
 @Composable
@@ -24,11 +23,10 @@ fun LibraryScreen(
     localizer: Localizer,
     player: PreviewPlayer,
     launchers: Launchers,
-    cacheFile: (String) -> File?,
     onServers: () -> Unit,
     onBack: () -> Unit,
 ) {
-    LibraryPicker(vm, "Play", localizer, player, launchers, cacheFile, onBack, empty = { EmptyLibrary(onServers) })
+    LibraryPicker(vm, "Play", localizer, player, launchers, onBack, empty = { EmptyLibrary(onServers) })
 }
 
 @Composable

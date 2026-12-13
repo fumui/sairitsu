@@ -18,9 +18,11 @@ import my.fumui.sairitsu.library.Library
 import my.fumui.sairitsu.library.LibraryIndex
 import my.fumui.sairitsu.library.LibraryQuery
 import my.fumui.sairitsu.library.LibraryQueryStore
+import my.fumui.sairitsu.library.LevelItemCache
 import my.fumui.sairitsu.library.LevelStats
 import my.fumui.sairitsu.library.PlayedFilter
 import my.fumui.sairitsu.library.entry
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -34,12 +36,14 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import kotlin.coroutines.CoroutineContext
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class LibraryViewModelTest {
@@ -72,7 +76,7 @@ class LibraryViewModelTest {
 
     private fun test(block: suspend TestScope.() -> Unit) = runTest(dispatcher) { block() }
 
-    private fun TestScope.vm() = LibraryViewModel(library, results, queryStore, compute = dispatcher) { e ->
+    private fun TestScope.vm() = LibraryViewModel(library, results, queryStore, LevelItemCache { it }, compute = dispatcher) { e ->
         ItemDetails(LevelItem(name = e.name, title = e.title), description = "About ${e.name}")
     }.also { advanceUntilIdle() }
 
@@ -126,6 +130,62 @@ class LibraryViewModelTest {
         assertEquals(listOf("c"), vm.ui.visible.map { it.name })
     }
 
+    /** Runs on [inner], with [running] true meanwhile. */
+    private class MarkingDispatcher(private val inner: CoroutineDispatcher) : CoroutineDispatcher() {
+        var running = false
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) = inner.dispatch(context) {
+            running = true
+            try {
+                block.run()
+            } finally {
+                running = false
+            }
+        }
+    }
+
+    @Test
+    fun rowItemsAreBuiltOnCompute() = test {
+        library.index.put(entry("d", title = "Delta", addedAt = 4).copy(coverKey = "cov"))
+        val compute = MarkingDispatcher(dispatcher)
+        val builtOnCompute = mutableListOf<Boolean>()
+        val items = LevelItemCache { key -> key.also { builtOnCompute += compute.running } }
+        val vm = LibraryViewModel(library, results, queryStore, items, compute = compute) { null }
+        advanceUntilIdle()
+        // What the screen reads: the rows and the selected level's item.
+        assertEquals("cov", vm.itemOf(vm.ui.selected!!).cover?.url)
+        assertTrue(builtOnCompute.isNotEmpty())
+        assertTrue(builtOnCompute.all { it })
+    }
+
+    @Test
+    fun rowsHoldTheVisibleLevelsGroupedBySong() = test {
+        library.index.put(entry("b2", title = "Beta", addedAt = 2))
+        val rows = vm().ui.rows
+        assertEquals(listOf("a", "b", "b2", "c"), rows.entries.map { it.name })
+        assertEquals(listOf("a", "b", "b2", "c"), rows.items.map { it.name })
+        assertEquals(listOf(listOf(0), listOf(1, 2), listOf(3)), rows.groups.map { it.indices })
+        assertSame(rows.entries[2], rows.entryOf(rows.items[2]))
+        assertEquals(null, rows.entryOf(LevelItem(name = "b2", title = "Beta")))
+    }
+
+    @Test
+    fun unchangedRowsAreKept() = test {
+        val vm = vm()
+        val rows = vm.ui.rows
+        vm.refreshStats()
+        advanceUntilIdle()
+        assertSame(rows, vm.ui.rows)
+    }
+
+    @Test
+    fun loadedOnceTheFirstListLands() = test {
+        val vm = LibraryViewModel(library, results, queryStore, LevelItemCache { it }, compute = dispatcher) { null }
+        assertFalse(vm.ui.loaded)
+        advanceUntilIdle()
+        assertTrue(vm.ui.loaded)
+    }
+
     @Test
     fun searchSeesAnUpdatedEntry() = test {
         val vm = vm()
@@ -141,7 +201,7 @@ class LibraryViewModelTest {
 
     @Test
     fun searchFindsReadingsInTheDescription() = test {
-        val vm = LibraryViewModel(library, results, queryStore, compute = dispatcher) { e ->
+        val vm = LibraryViewModel(library, results, queryStore, LevelItemCache { it }, compute = dispatcher) { e ->
             val reading = if (e.name == "b") "\n\nプレデター ぷれでたー puredetaa pu redetaa" else ""
             ItemDetails(LevelItem(name = e.name, title = e.title), description = "#AUTHOR:#SEPARATOR_COLON:x$reading")
         }.also { advanceUntilIdle() }
@@ -263,7 +323,7 @@ class LibraryViewModelTest {
         override suspend fun attachReplay(key: LevelKey, at: Long, replay: String) = false
     }
 
-    private fun TestScope.vm(history: RunHistory) = LibraryViewModel(library, results, queryStore, history, compute = dispatcher) { e ->
+    private fun TestScope.vm(history: RunHistory) = LibraryViewModel(library, results, queryStore, LevelItemCache { it }, history, compute = dispatcher) { e ->
         ItemDetails(LevelItem(name = e.name, title = e.title), description = "About ${e.name}")
     }.also { advanceUntilIdle() }
 

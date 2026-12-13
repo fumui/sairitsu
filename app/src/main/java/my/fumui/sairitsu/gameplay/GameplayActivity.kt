@@ -25,10 +25,14 @@ import my.fumui.sairitsu.app.AppServices
 import my.fumui.sairitsu.app.saveIfWanted
 import my.fumui.sairitsu.data.LevelKey
 import my.fumui.sairitsu.data.ServerAddress
+import my.fumui.sairitsu.debuglog.PlayRecording
+import my.fumui.sairitsu.text.Localizer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
+import java.util.Locale
 
 /** Loads a level and runs it (Watch) on a SurfaceView. Landscape, immersive, screen kept on. */
 class GameplayActivity : ComponentActivity() {
@@ -94,18 +98,29 @@ class GameplayActivity : ComponentActivity() {
         }
     }
 
+    /** When this screen opened (epoch ms), and whether Android reopened it after ending the app: for the debug log. */
+    private var openedAt = 0L
+    private var reopened = false
+
     private val vm: GameplayViewModel by viewModels {
         viewModelFactory {
             initializer {
                 val req = request!!
                 val services = AppServices.get(applicationContext)
                 val loader = if (offline) services.debugOfflineLoader else services.loader
+                val runtime = NativeLevelRuntime()
+                val recording = if (req.mode == GameplayMode.Play && !req.optionsScreen && render == null) {
+                    PlayRecording(applicationContext, services.debugLogs, req.server.linkAddress, req.level, openedAt, reopened)
+                } else {
+                    null
+                }
                 val fetcher = object : LevelFetcher {
                     override suspend fun load(
                         server: ServerAddress,
                         level: String,
                         onProgress: (LoadProgress) -> Unit,
                     ): LoadedResources {
+                        if (recording != null) recordIfWanted(services, recording, runtime)
                         val loaded = loader.load(server, level, onProgress)
                         if (render != null) return loaded
                         return withContext(Dispatchers.IO) {
@@ -119,7 +134,7 @@ class GameplayActivity : ComponentActivity() {
                         loader.engineConfiguration(server, level)
                 }
                 GameplayViewModel(
-                    req.server, req.level, fetcher, NativeLevelRuntime(), mode = req.mode,
+                    req.server, req.level, fetcher, runtime, mode = req.mode,
                     render = render, settingsOverride = settings,
                     store = services.settings, engine = req.engine ?: "default",
                     results = services.results,
@@ -128,7 +143,11 @@ class GameplayActivity : ComponentActivity() {
                     faultDir = if (debugEntry || isDebuggable()) File(filesDir, "faults") else null,
                     importOptions = importOptions,
                     onLoaded = if (offline || render != null) null else { loaded -> saveLevelIfWanted(services, req, loaded) },
-                    levelDetails = if (render != null) null else { loaded -> services.library.playedItem(req.server, loaded) },
+                    levelDetails = if (render != null) null else { loaded ->
+                        services.library.playedItem(req.server, loaded)?.also {
+                            recording?.title(Localizer(Localizer.serverLanguage(Locale.getDefault())).text(it.title))
+                        }
+                    },
                     replayTemp = if (req.mode == GameplayMode.Play && render == null) {
                         File(cacheDir, "replay").mkdirs()
                         ReplayTemp(File(cacheDir, "replay/last.json.gz"), File(cacheDir, "replay/last.config.gz"))
@@ -139,6 +158,7 @@ class GameplayActivity : ComponentActivity() {
                     addToLibrary = { loaded -> addToLibrary(services, req, loaded) },
                     replay = req.replay,
                     savedItems = { services.itemLibrary.items.value },
+                    onClosed = { recording?.end() },
                 )
             }
         }
@@ -146,6 +166,8 @@ class GameplayActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        openedAt = System.currentTimeMillis()
+        reopened = savedInstanceState != null
         val req = request
         // Play stays hidden behind PLAY_ENABLED; the debug entry (adb) may start it.
         if (req == null || (req.mode == GameplayMode.Play && !GameplayFeatures.PLAY_ENABLED && !debugEntry)) {
@@ -212,6 +234,19 @@ class GameplayActivity : ComponentActivity() {
     }
 
     private fun isDebuggable() = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+
+    /** "Debug log": starts recording this play before its level loads (the setting is read now). */
+    private suspend fun recordIfWanted(services: AppServices, recording: PlayRecording, runtime: LevelRuntime) =
+        withContext(Dispatchers.IO) {
+            try {
+                if (services.settings.debugLog.first()) {
+                    services.crashesCollected()
+                    recording.begin(runtime::setFrameLog)
+                }
+            } catch (e: IOException) {
+                Log.w(TAG, "Could not read the debug log setting: $e")
+            }
+        }
 
     /** "Save levels I play": adds a level loaded from its server to the library (the setting is read now). */
     private suspend fun saveLevelIfWanted(services: AppServices, req: GameplayRequest, loaded: LoadedResources) {
